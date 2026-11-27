@@ -48,6 +48,8 @@ struct Row {
     status: String,
     pa_ours: Option<f64>,
     pa_dap: Option<f64>,
+    pa_dap_all: Option<f64>,
+    dap_status: FitStatus,
     inc: Option<f64>,
     vmax: Option<f64>,
     seconds: f64,
@@ -148,7 +150,19 @@ fn compare(entry: &Entry) -> Result<Row> {
     let seconds = start.elapsed().as_secs_f64();
 
     let dap = dap_halpha(&cube, &maps_path)?;
-    let fit_dap = fit_velocity_map(&cube, &dap, &opts)?;
+    // Fit the DAP map over the same spaxels as ours, so a PA difference
+    // reflects the velocity measurements rather than the spaxel selection.
+    let mut dap_common = dap.clone();
+    dap_common.n_valid = 0;
+    for (i, v) in dap_common.velocity.iter_mut().enumerate() {
+        if ours.velocity[i].is_finite() && v.is_finite() {
+            dap_common.n_valid += 1;
+        } else {
+            *v = f32::NAN;
+        }
+    }
+    let fit_dap = fit_velocity_map(&cube, &dap_common, &opts)?;
+    let fit_dap_all = fit_velocity_map(&cube, &dap, &opts)?;
 
     let mut diffs = Vec::new();
     for (a, b) in ours.velocity.iter().zip(&dap.velocity) {
@@ -176,6 +190,8 @@ fn compare(entry: &Entry) -> Result<Row> {
         status: format!("{:?}", fit_ours.status),
         pa_ours: pa(&fit_ours),
         pa_dap: pa(&fit_dap),
+        pa_dap_all: pa(&fit_dap_all),
+        dap_status: fit_dap.status,
         inc: fit_ours.fit.as_ref().map(|f| f.inclination_deg.value),
         vmax: fit_ours.fit.as_ref().map(|f| f.vmax_kms.value),
         seconds,
@@ -259,12 +275,14 @@ fn render_report(rows: &[Row]) -> String {
          are compared with the DAP `EMLINE_GVEL` Hα map (DR17, `HYB10-MILESHC-MASTARSSP`) \
          where both are valid, after removing the median offset between them. The kinematic \
          position angle is compared by fitting the same disk model (photometric inclination \
-         prior, σ = 5°) to both velocity maps.\n\n\
+         prior, σ = 5°) to both velocity maps over the same spaxels. \"PA DAP (all)\" fits every \
+         spaxel the DAP measured, including the low-S/N outskirts our S/N ≥ 3 cut excludes; it \
+         shows how much the spaxel selection alone moves the PA.\n\n\
          Targets: median |Δv| ≤ {MAX_MEDIAN_DV} km/s and |ΔPA| ≤ {MAX_DPA}°.\n"
     );
     let _ = writeln!(
         s,
-        "| Galaxy | IFU | z | Spaxels (ours / DAP / both) | Offset km/s | Median abs Δv km/s | PA ours | PA DAP | abs ΔPA | i | V_max km/s | Fit status | Time s | Result |"
+        "| Galaxy | IFU | z | Spaxels (ours / DAP / both) | Offset km/s | Median abs Δv km/s | PA ours | PA DAP | abs ΔPA | PA DAP (all) | i | V_max km/s | Fit status | Time s | Result |"
     );
     let _ = writeln!(
         s,
@@ -287,7 +305,7 @@ fn render_report(rows: &[Row]) -> String {
         };
         let _ = writeln!(
             s,
-            "| {} | {} | {:.4} | {} / {} / {} | {:.1} | {:.1} | {} | {} | {} | {} | {} | {} | {:.1} | {} |",
+            "| {} | {} | {:.4} | {} / {} / {} | {:.1} | {:.1} | {} | {} | {} | {} | {} | {} | {} | {:.1} | {} |",
             r.entry.plateifu,
             r.entry.ifu_size,
             r.entry.z,
@@ -297,8 +315,10 @@ fn render_report(rows: &[Row]) -> String {
             r.offset,
             r.median_dv,
             fmt(r.pa_ours, 1),
-            fmt(r.pa_dap, 1),
+            r.pa_dap
+                .map_or_else(|| format!("– ({:?})", r.dap_status), |v| format!("{v:.1}")),
             fmt(dpa, 1),
+            fmt(r.pa_dap_all, 1),
             fmt(r.inc, 1),
             fmt(r.vmax, 0),
             r.status,

@@ -6,8 +6,11 @@ use super::linalg::{cholesky_solve, spd_inverse};
 #[derive(Debug, Clone)]
 pub struct LmConfig {
     pub max_iterations: usize,
-    /// Stop when the relative decrease in χ² falls below this.
+    /// Stop when the relative decrease in χ² falls below this...
     pub tolerance: f64,
+    /// ...or when no parameter moves by more than this (relative to
+    /// max(|p|, 1)), which ends slow crawls along degenerate valleys.
+    pub step_tolerance: f64,
     /// Lower and upper bounds per parameter (use ±∞ for none).
     pub lower: Vec<f64>,
     pub upper: Vec<f64>,
@@ -23,6 +26,7 @@ impl LmConfig {
         Self {
             max_iterations: 200,
             tolerance: 1e-10,
+            step_tolerance: 1e-8,
             lower: vec![f64::NEG_INFINITY; n],
             upper: vec![f64::INFINITY; n],
             free: vec![true; n],
@@ -142,12 +146,17 @@ pub fn minimize(
             let c = sum_sq(&r_trial);
             if c.is_finite() && c <= chi2 {
                 let rel = (chi2 - c) / chi2.max(1e-300);
+                // Largest step relative to its parameter's magnitude.
+                let step = free
+                    .iter()
+                    .map(|&i| (trial[i] - p[i]).abs() / p[i].abs().max(1.0))
+                    .fold(0.0, f64::max);
                 p = trial;
                 std::mem::swap(&mut r, &mut r_trial);
                 chi2 = c;
                 lambda = (lambda / 10.0).max(1e-12);
                 improved = true;
-                if rel < cfg.tolerance {
+                if rel < cfg.tolerance || step < cfg.step_tolerance {
                     converged = true;
                 }
                 break;

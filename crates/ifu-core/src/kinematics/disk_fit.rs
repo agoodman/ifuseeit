@@ -24,6 +24,14 @@ pub const FACE_ON_DEG: f64 = 20.0;
 const ERROR_FLOOR_KMS: f64 = 5.0;
 /// Intrinsic disk thickness for the axis-ratio → inclination conversion.
 const INTRINSIC_AXIS_RATIO: f64 = 0.2;
+/// Width (arcsec) of the Gaussian prior on the rotation center around the
+/// photometric center. Kinematic and photometric centers of disks agree to
+/// about an arcsec; the prior only stops poorly matched fits from drifting
+/// to the edge of the field.
+const CENTER_PRIOR_ARCSEC: f64 = 3.0;
+/// Fits worse than this (both conditions) get a "poorly described" note.
+const POOR_FIT_CHI2: f64 = 5.0;
+const POOR_FIT_RMS_KMS: f64 = 20.0;
 
 /// How the inclination is constrained.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -82,6 +90,8 @@ pub struct RotationResult {
     pub status: FitStatus,
     /// Plain-language explanation of the status.
     pub message: String,
+    /// Caveats about specific numbers, in plain language.
+    pub notes: Vec<String>,
     pub nx: usize,
     pub ny: usize,
     /// Hα velocity map, `[y][x]`, km/s, NaN where unusable.
@@ -142,6 +152,10 @@ pub struct DiskFit {
     pub n_used: usize,
     pub n_clipped: usize,
     pub converged: bool,
+    /// Largest disk-plane radius with data, arcsec.
+    pub max_radius_arcsec: f64,
+    /// True when the data don't reach the flat part of the rotation curve.
+    pub curve_still_rising: bool,
     /// Model velocity across the footprint and residual (data − model)
     /// where data were used, `[y][x]`, km/s.
     pub model: Vec<f32>,
@@ -190,6 +204,15 @@ const VSYS: usize = 4;
 const VMAX: usize = 5;
 const RT: usize = 6;
 const NP: usize = 7;
+
+/// Radius in the disk plane (arcsec) of a sky offset (east, north).
+fn disk_radius(p: &[f64], east: f64, north: f64) -> f64 {
+    let (sp, cp) = p[PA].sin_cos();
+    let (de, dn) = (east - p[E0], north - p[N0]);
+    let xp = de * sp + dn * cp;
+    let yp = -de * cp + dn * sp;
+    (xp * xp + (yp / p[INC].cos()).powi(2)).sqrt()
+}
 
 /// Model line-of-sight velocity at sky offset (east, north) arcsec.
 pub fn disk_velocity(p: &[f64], east: f64, north: f64) -> f64 {
@@ -257,6 +280,7 @@ pub fn fit_velocity_map(
     let mut result = RotationResult {
         status: FitStatus::LowSnr,
         message: String::new(),
+        notes: Vec::new(),
         nx: vm.nx,
         ny: vm.ny,
         velocity: vm.velocity.clone(),
@@ -313,32 +337,47 @@ pub fn fit_velocity_map(
         87f64.to_radians(),
         500.0,
         1000.0,
-        60.0,
+        // Beyond the data a turnover radius is meaningless, and leaving it
+        // unbounded lets solid-body fits drift forever with V_max ∝ R_t.
+        (2.0 * extent).min(60.0),
     ];
     cfg.step = vec![1e-5; NP];
-    cfg.max_iterations = 300;
+    cfg.max_iterations = 1000;
+    // Δχ² below 1e-8 of χ² is far below anything meaningful.
+    cfg.tolerance = 1e-8;
     if matches!(opts.inclination, Inclination::Fixed { .. }) {
         cfg.free[INC] = false;
     }
 
     let run = |pts: &[&Point], start: &[f64]| {
-        let n_res = pts.len() + usize::from(prior.is_some());
+        let n = pts.len();
+        let n_res = n + 2 + usize::from(prior.is_some());
         let residuals = |p: &[f64], r: &mut [f64]| {
             for (k, pt) in pts.iter().enumerate() {
                 r[k] = (pt.v - disk_velocity(p, pt.east, pt.north)) / pt.sigma;
             }
+            // Weak prior tying the kinematic center to the photometric one.
+            r[n] = (p[E0] - p0[E0]) / CENTER_PRIOR_ARCSEC;
+            r[n + 1] = (p[N0] - p0[N0]) / CENTER_PRIOR_ARCSEC;
             if let Some((mu, s)) = prior {
-                r[pts.len()] = (p[INC] - mu) / s;
+                r[n + 2] = (p[INC] - mu) / s;
             }
         };
         minimize(residuals, start, n_res, &cfg)
     };
 
-    // A few turnover-radius starts guard against local minima.
+    // Several starting position angles and turnover radii guard against
+    // local minima (the velocity-gradient PA can be off for barred or
+    // patchy galaxies).
     let all: Vec<&Point> = points.iter().collect();
     let mut best = None;
-    for rt in [p0[RT], 1.0, 4.0] {
+    let pa_offsets = [0.0, PI / 4.0, -PI / 4.0, PI / 2.0];
+    for (dpa, rt) in pa_offsets
+        .iter()
+        .flat_map(|d| [p0[RT], 1.0, 4.0].map(|r| (*d, r)))
+    {
         let mut start = p0.clone();
+        start[PA] += dpa;
         start[RT] = rt;
         let fit = run(&all, &start);
         if best
@@ -451,6 +490,28 @@ pub fn fit_velocity_map(
     }
     let residual_rms_kms = (ss / used.len() as f64).sqrt();
 
+    // How far out the data reach in the disk plane, versus the turnover.
+    let r_max = used
+        .iter()
+        .map(|pt| disk_radius(&p, pt.east, pt.north))
+        .fold(0.0, f64::max);
+    let curve_rising = r_max < 2.0 * p[RT];
+    if chi2_red > POOR_FIT_CHI2 && residual_rms_kms > POOR_FIT_RMS_KMS {
+        result.notes.push(format!(
+            "A rotating disk describes this velocity field poorly (residual RMS {residual_rms_kms:.0} km/s, \
+             χ²_red {chi2_red:.1}). The galaxy may be interacting, barred or otherwise disturbed; check \
+             the residual map before trusting the numbers."
+        ));
+    }
+    if curve_rising {
+        result.notes.push(format!(
+            "The rotation curve is still rising at the edge of the data ({:.1}″ in the disk \
+             plane, against a turnover radius of {:.1}″), so V_max is an extrapolation. The \
+             inner angular speed is the better-constrained quantity.",
+            r_max, p[RT]
+        ));
+    }
+
     let center_px = wcs.pixel_from_offset(p[E0], p[N0]);
     let ring = opts
         .effective_radius_arcsec
@@ -534,6 +595,8 @@ pub fn fit_velocity_map(
         n_used: used.len(),
         n_clipped,
         converged: fit.converged,
+        max_radius_arcsec: r_max,
+        curve_still_rising: curve_rising,
         model,
         residual,
         overlay,

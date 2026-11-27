@@ -14,6 +14,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
@@ -32,9 +33,9 @@
     "dev": "vite",
     "build": "pnpm wasm && tsc -p . && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -p .",
+    "typecheck": "tsc -p . && tsc -p e2e",
     "lint": "eslint .",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "cargo xtask synth --out ../tests/fixtures/generated/synthetic-LOGCUBE.fits.gz --plateifu 99999-1901 --size 24 && playwright test"
   }
 }

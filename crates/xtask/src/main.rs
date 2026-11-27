@@ -7,7 +7,6 @@ mod validate;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use ifu_core::cube::Cube;
 use ifu_core::render::{Colormap, Limits, RenderOpts, Stretch, render_rgba};
 use ifu_core::synthetic::SyntheticDisk;
 
@@ -20,9 +19,10 @@ commands:
       browse catalog to web/public/catalog/manga-dr17.json.
   fetch <plate-ifu>
       Download a LOGCUBE into .cache/cubes/.
-  inspect <cube.fits[.gz] | plate-ifu> [--channel N] [--png PATH]
-      Print a cube's dimensions and wavelength range; optionally write a
-      channel image (default: the middle channel) as a PNG.
+  inspect <cube.fits[.gz] | plate-ifu> [--png PATH] [--channel N | --image | --velocity Z]
+      Print a cube's dimensions and wavelength range; optionally write a PNG
+      of a channel (default: the middle one), the broadband image, or the Hα
+      velocity map at redshift Z.
   synth --out PATH [--plateifu ID] [--size N]
       Write a synthetic rotating-disk LOGCUBE (.fits.gz) for tests.
   validate [--count N] [--ids A,B,...] [--report PATH]
@@ -84,33 +84,64 @@ fn inspect(args: &[String]) -> util::Result<()> {
     println!("flux unit   {}", cube.meta.flux_unit);
     println!("loaded in   {:.2} s", elapsed.as_secs_f64());
     if let Some(png) = util::flag(args, "--png") {
-        let ch = util::flag(args, "--channel")
-            .map(|c| c.parse::<usize>())
-            .transpose()?
-            .unwrap_or(cube.nchan / 2);
-        write_png(&cube, ch, &PathBuf::from(png))?;
-        println!(
-            "wrote channel {ch} ({:.1} Å) to {png}",
-            wave[ch.min(cube.nchan - 1)]
-        );
+        let path = PathBuf::from(png);
+        if args.iter().any(|a| a == "--image") {
+            write_png(cube.image(), cube.nx, cube.ny, false, &path)?;
+            println!("wrote the broadband image to {png}");
+        } else if let Some(z) = util::flag(args, "--velocity") {
+            let vm = ifu_core::kinematics::velocity_map(
+                &cube,
+                &ifu_core::kinematics::VelocityMapOpts {
+                    z: z.parse()?,
+                    snr_min: 3.0,
+                },
+            )?;
+            write_png(&vm.velocity, cube.nx, cube.ny, true, &path)?;
+            println!(
+                "wrote the Hα velocity map ({} spaxels) to {png}",
+                vm.n_valid
+            );
+        } else {
+            let ch = util::flag(args, "--channel")
+                .map(|c| c.parse::<usize>())
+                .transpose()?
+                .unwrap_or(cube.nchan / 2)
+                .min(cube.nchan - 1);
+            write_png(&cube.slice(ch, 0), cube.nx, cube.ny, false, &path)?;
+            println!("wrote channel {ch} ({:.1} Å) to {png}", wave[ch]);
+        }
     }
     Ok(())
 }
 
-fn write_png(cube: &Cube, ch: usize, path: &PathBuf) -> util::Result<()> {
-    let opts = RenderOpts {
-        colormap: Colormap::Inferno,
-        stretch: Stretch::Asinh,
-        limits: Limits::Percentile { lo: 1.0, hi: 99.5 },
+fn write_png(
+    values: &[f32],
+    nx: usize,
+    ny: usize,
+    diverging: bool,
+    path: &PathBuf,
+) -> util::Result<()> {
+    let opts = if diverging {
+        RenderOpts {
+            colormap: Colormap::Rdbu,
+            stretch: Stretch::Linear,
+            limits: Limits::Symmetric { pct: 99.0 },
+        }
+    } else {
+        RenderOpts {
+            colormap: Colormap::Inferno,
+            stretch: Stretch::Asinh,
+            limits: Limits::Percentile { lo: 1.0, hi: 99.5 },
+        }
     };
-    let img = render_rgba(&cube.slice(ch, 0), cube.nx, cube.ny, &opts);
+    let img = render_rgba(values, nx, ny, &opts);
     // Upscale so the PNG is viewable.
-    let scale = (512 / cube.nx.max(cube.ny)).max(1);
-    let (w, h) = (cube.nx * scale, cube.ny * scale);
+    let scale = (512 / nx.max(ny)).max(1);
+    let (w, h) = (nx * scale, ny * scale);
     let mut big = vec![0u8; w * h * 4];
     for y in 0..h {
         for x in 0..w {
-            let s = ((y / scale) * cube.nx + x / scale) * 4;
+            let s = ((y / scale) * nx + x / scale) * 4;
             let d = (y * w + x) * 4;
             big[d..d + 4].copy_from_slice(&img.rgba[s..s + 4]);
         }
