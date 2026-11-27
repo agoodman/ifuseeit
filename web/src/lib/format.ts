@@ -21,9 +21,10 @@ export function formatBytes(bytes: number): string {
 
 export function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '–';
-  if (seconds < 60) return `${Math.ceil(seconds)} s`;
-  const m = Math.floor(seconds / 60);
-  return `${m} min ${Math.round(seconds - m * 60)} s`;
+  // Round once, before splitting, so 119.6 s reads "2 min 0 s" rather than "1 min 60 s".
+  const total = seconds < 60 ? Math.ceil(seconds) : Math.round(seconds);
+  if (total < 60) return `${total} s`;
+  return `${Math.floor(total / 60)} min ${total % 60} s`;
 }
 
 export function formatNumber(v: number | null | undefined, digits = 2): string {
@@ -45,13 +46,18 @@ export function formatSigned(v: number, digits = 1): string {
 export function formatScientific(v: number, digits = 2): string {
   if (!Number.isFinite(v)) return '–';
   if (v === 0) return '0';
-  const exp = Math.floor(Math.log10(Math.abs(v)));
-  const mant = v / 10 ** exp;
+  let exp = Math.floor(Math.log10(Math.abs(v)));
+  let mant = (v / 10 ** exp).toFixed(digits);
+  // Rounding can carry the mantissa to 10 (9.999 → 10.00); renormalise.
+  if (Math.abs(Number(mant)) >= 10) {
+    exp += 1;
+    mant = (v / 10 ** exp).toFixed(digits);
+  }
   const sup = String(exp)
     .split('')
     .map((c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(c)] ?? '⁻')
     .join('');
-  return `${mant.toFixed(digits)} × 10${sup}`;
+  return `${mant} × 10${sup}`;
 }
 
 /** Short value for hover readouts: fixed for moderate magnitudes. */

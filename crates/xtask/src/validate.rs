@@ -295,14 +295,26 @@ fn render_report(rows: &[Row]) -> String {
          shows how much the spaxel selection alone moves the PA.\n\n\
          Targets: median |Δv| ≤ {MAX_MEDIAN_DV} km/s and |ΔPA| ≤ {MAX_DPA}°.\n"
     );
-    let _ = writeln!(
-        s,
-        "| Galaxy | IFU | z | Spaxels (ours / DAP / both) | Offset km/s | Median abs Δv km/s | PA ours | PA DAP | abs ΔPA | PA DAP (all) | i | V_max km/s | Fit status | Notes | Time s | Result |"
-    );
-    let _ = writeln!(
-        s,
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
-    );
+    const COLUMNS: &[&str] = &[
+        "Galaxy",
+        "IFU",
+        "z",
+        "Spaxels (ours / DAP / both)",
+        "Offset km/s",
+        "Median abs Δv km/s",
+        "PA ours",
+        "PA DAP",
+        "abs ΔPA",
+        "PA DAP (all)",
+        "i",
+        "V_max km/s",
+        "Fit status",
+        "Notes",
+        "Time s",
+        "Result",
+    ];
+    let _ = writeln!(s, "| {} |", COLUMNS.join(" | "));
+    let _ = writeln!(s, "|{}", "---|".repeat(COLUMNS.len()));
     let mut passed = 0;
     let fmt = |v: Option<f64>, d: usize| v.map_or("–".to_string(), |x| format!("{x:.d$}"));
     for r in rows {

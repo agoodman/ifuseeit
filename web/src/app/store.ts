@@ -54,6 +54,10 @@ interface AppState {
   fitRotation(opts: RotationOpts): Promise<void>;
 }
 
+// Each openCube call takes a token; only the latest call may update `cube`,
+// even when an earlier call was for the same id (A → B → A).
+let openToken = 0;
+
 export const useApp = create<AppState>()((setState, getState) => ({
   catalog: { state: 'idle' },
   async loadCatalog() {
@@ -138,31 +142,39 @@ export const useApp = create<AppState>()((setState, getState) => ({
   async openCube(id) {
     const cur = getState().cube;
     if (cur.id === id && (cur.state === 'busy' || cur.state === 'ready')) return;
+    const token = ++openToken;
+    const latest = () => token === openToken && getState().cube.id === id;
     setState({ cube: { id, state: 'busy', progress: null } });
     try {
       const info = await dataWorker().open(
         id,
         Comlink.proxy((progress: Progress) => {
-          if (getState().cube.id === id) setState({ cube: { id, state: 'busy', progress } });
+          if (latest()) setState({ cube: { id, state: 'busy', progress } });
         }),
       );
-      if (getState().cube.id === id) setState({ cube: { id, state: 'ready', value: info } });
+      if (latest()) setState({ cube: { id, state: 'ready', value: info } });
     } catch (e) {
-      if (getState().cube.id === id) setState({ cube: { id, state: 'error', message: message(e) } });
+      if (latest()) setState({ cube: { id, state: 'error', message: message(e) } });
     }
   },
 
   rotation: { id: '', state: 'idle' },
   async loadStoredRotation(id) {
+    // Don't replace a fit in progress or a result already shown for this cube.
+    const keep = () => {
+      const r = getState().rotation;
+      return r.id === id && (r.state === 'busy' || r.state === 'ready');
+    };
+    if (keep()) return;
     const stored = await dataWorker().storedResult(id);
-    if (getState().cube.id !== id) return;
+    if (getState().cube.id !== id || keep()) return;
     setState({ rotation: stored ? { id, state: 'ready', value: stored } : { id, state: 'idle' } });
   },
   async fitRotation(opts) {
     const id = getState().cube.id;
     setState({ rotation: { id, state: 'busy', progress: null } });
     try {
-      const stored = await dataWorker().fitRotation(opts);
+      const stored = await dataWorker().fitRotation(id, opts);
       if (getState().cube.id === id) setState({ rotation: { id, state: 'ready', value: stored } });
     } catch (e) {
       if (getState().cube.id === id) setState({ rotation: { id, state: 'error', message: message(e) } });

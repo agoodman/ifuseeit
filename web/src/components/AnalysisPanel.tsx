@@ -9,14 +9,23 @@ import { OrientationGlyph } from './OrientationGlyph';
 
 type IncMode = 'prior' | 'free' | 'fixed';
 
+/** Parse a number field's text, clamping to [min, max]; empty or invalid text gives `fallback`. */
+function parseClamped(text: string, min: number, max: number, fallback: number): number {
+  const v = text.trim() === '' ? NaN : Number(text);
+  return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+}
+
 export function AnalysisPanel({ entry }: { entry: CatalogEntry }) {
   const rotation = useApp((s) => s.rotation);
   const cube = useApp((s) => s.cube);
   const fitRotation = useApp((s) => s.fitRotation);
   const wasmReady = useWasmReady();
   const [mode, setMode] = useState<IncMode>(entry.ba !== null ? 'prior' : 'free');
-  const [fixedDeg, setFixedDeg] = useState(45);
-  const [snrMin, setSnrMin] = useState(3);
+  // Raw text, so typing isn't clamped keystroke by keystroke; clamped on blur and when the fit runs.
+  const [fixedText, setFixedText] = useState('45');
+  const [snrText, setSnrText] = useState('3');
+  const fixedDeg = parseClamped(fixedText, 5, 85, 45);
+  const snrMin = parseClamped(snrText, 1, 20, 3);
 
   const photInc = wasmReady && entry.ba !== null ? inclinationFromAxisRatio(entry.ba) : null;
   const busy = rotation.id === entry.plateifu && rotation.state === 'busy';
@@ -69,9 +78,10 @@ export function AnalysisPanel({ entry }: { entry: CatalogEntry }) {
               type="number"
               min={5}
               max={85}
-              value={fixedDeg}
+              value={fixedText}
               aria-label="Fixed inclination in degrees"
-              onChange={(e) => setFixedDeg(Math.min(85, Math.max(5, Number(e.target.value) || 45)))}
+              onChange={(e) => setFixedText(e.target.value)}
+              onBlur={() => setFixedText(String(fixedDeg))}
             />
             °
           </label>
@@ -84,8 +94,9 @@ export function AnalysisPanel({ entry }: { entry: CatalogEntry }) {
             min={1}
             max={20}
             step={0.5}
-            value={snrMin}
-            onChange={(e) => setSnrMin(Math.min(20, Math.max(1, Number(e.target.value) || 3)))}
+            value={snrText}
+            onChange={(e) => setSnrText(e.target.value)}
+            onBlur={() => setSnrText(String(snrMin))}
           />
         </label>
         <button type="button" className="btn btn--primary" disabled={busy || !loaded} onClick={run}>

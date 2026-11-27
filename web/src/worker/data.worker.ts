@@ -24,6 +24,8 @@ type ProgressFn = (p: Progress) => void;
 
 const downloads = new Map<string, AbortController>();
 let current: { id: string; cube: Cube } | null = null;
+/** Bumped by every `open`; a load that finishes after a newer one started is discarded. */
+let openGeneration = 0;
 
 /** Calls `fn` at most every `ms`, plus once at the end via `flush`. */
 function throttle(fn: ProgressFn, ms = 100) {
@@ -57,8 +59,10 @@ async function readAll(
   }
 }
 
-function requireCube(): Cube {
+/** The loaded cube, which must be the dataset the caller expects. */
+function requireCube(id: string): Cube {
   if (!current) throw new Error('No cube is loaded.');
+  if (current.id !== id) throw new Error(`${id} is not the loaded cube (${current.id} is).`);
   return current.cube;
 }
 
@@ -160,6 +164,8 @@ const api = {
 
   /** Decompress and parse a cached cube; it becomes the current cube. */
   async open(id: string, onProgress: ProgressFn): Promise<CubeInfo> {
+    const generation = ++openGeneration;
+    const superseded = () => new Error(`Opening ${id} was superseded by a newer open.`);
     await initWasm();
     const entry = await get<CacheEntry>(id, metaStore);
     if (!entry) throw new Error(`${id} is not in the cache.`);
@@ -180,7 +186,11 @@ const api = {
       const raw = compressed
         .pipeThrough(counter)
         .pipeThrough(new DecompressionStream('gzip') as unknown as TransformStream<Uint8Array, Uint8Array>);
-      await readAll(raw, (chunk) => loader.push(chunk));
+      await readAll(raw, (chunk) => {
+        // Stop early rather than decompress a cube nobody will look at.
+        if (generation !== openGeneration) throw superseded();
+        loader.push(chunk);
+      });
     } catch (e) {
       loader.free();
       throw new Error(`Could not read the cube: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
@@ -188,6 +198,11 @@ const api = {
     progress.flush();
     // finish() consumes the loader.
     const cube = loader.finish();
+    if (generation !== openGeneration) {
+      // The UI has moved on to another dataset; keep the newer cube.
+      cube.free();
+      throw superseded();
+    }
     current?.cube.free();
     current = { id, cube };
     await set(id, { ...entry, lastOpened: Date.now() }, metaStore);
@@ -210,21 +225,20 @@ const api = {
   },
 
   /** Channel image (mean over `ch ± window`), `[y][x]`, NaN where empty. */
-  slice(ch: number, window: number): Float32Array {
-    const values = new Float32Array(requireCube().slice(ch, window));
+  slice(id: string, ch: number, window: number): Float32Array {
+    const values = new Float32Array(requireCube(id).slice(ch, window));
     return Comlink.transfer(values, [values.buffer]);
   },
 
-  spaxelSpectrum(x: number, y: number): Float32Array {
-    const values = new Float32Array(requireCube().spaxelSpectrum(x, y));
+  spaxelSpectrum(id: string, x: number, y: number): Float32Array {
+    const values = new Float32Array(requireCube(id).spaxelSpectrum(x, y));
     return Comlink.transfer(values, [values.buffer]);
   },
 
   // ---- analysis -----------------------------------------------------------
 
-  async fitRotation(opts: RotationOpts): Promise<StoredResult> {
-    const cube = requireCube();
-    const id = current!.id;
+  async fitRotation(id: string, opts: RotationOpts): Promise<StoredResult> {
+    const cube = requireCube(id);
     const start = performance.now();
     const result = cube.fitRotation(opts) as RotationResult;
     const stored: StoredResult = {

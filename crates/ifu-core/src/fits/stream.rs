@@ -291,6 +291,14 @@ impl Decoder {
         }
         let (bscale, bzero) = (self.bscale, self.bzero);
         let bitpix = self.bitpix;
+        // Integer offset for the integer outputs. BZERO = 2^63 is the FITS
+        // convention for unsigned 64-bit data; `2^63 as i64` would saturate,
+        // so use the wrapping equivalent (flipping the sign bit).
+        let izero = if bzero == 9_223_372_036_854_775_808.0 {
+            i64::MIN
+        } else {
+            bzero as i64
+        };
         let to_f64 = |c: &[u8]| -> f64 {
             match bitpix {
                 8 => c[0] as f64,
@@ -316,11 +324,11 @@ impl Decoder {
             }
             (HduData::F64(v), _) => v.extend(elements.map(|c| to_f64(c) * bscale + bzero)),
             (HduData::I64(v), _) => {
-                v.extend(elements.map(|c| to_i64(c).wrapping_add(bzero as i64)));
+                v.extend(elements.map(|c| to_i64(c).wrapping_add(izero)));
             }
             (HduData::Good(v), Keep::GoodIfClear(bits)) => {
                 v.extend(elements.map(|c| {
-                    let value = to_i64(c).wrapping_add(bzero as i64) as u64;
+                    let value = to_i64(c).wrapping_add(izero) as u64;
                     u8::from(value & bits == 0)
                 }));
             }
@@ -420,6 +428,30 @@ mod tests {
         );
         let hdus = read_all(&w.into_bytes(), |_, _| Keep::F64).unwrap();
         assert_eq!(hdus[1].data, HduData::F64(vec![9.0, 10.0, 11.5]));
+    }
+
+    #[test]
+    fn unsigned_64_bit_offset() {
+        let mut w = FitsWriter::new();
+        w.primary(&[]);
+        // Stored values are the unsigned values minus 2^63.
+        let raw: Vec<i64> = vec![i64::MIN, -1, 0, i64::MAX];
+        w.image(
+            "U64",
+            &[4],
+            ImageData::I64(&raw),
+            &[("BZERO", crate::fits::Value::Float(9_223_372_036_854_775_808.0))],
+        );
+        let bytes = w.into_bytes();
+        let hdus = read_all(&bytes, |_, _| Keep::I64).unwrap();
+        let expected: Vec<u64> = vec![0, (1 << 63) - 1, 1 << 63, u64::MAX];
+        assert_eq!(
+            hdus[1].data,
+            HduData::I64(expected.iter().map(|&u| u as i64).collect())
+        );
+        // Bit tests see the unsigned value: only 2^63 and u64::MAX have bit 63.
+        let hdus = read_all(&bytes, |_, _| Keep::GoodIfClear(1 << 63)).unwrap();
+        assert_eq!(hdus[1].data, HduData::Good(vec![1, 1, 0, 0]));
     }
 
     #[test]

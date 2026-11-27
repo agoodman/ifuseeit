@@ -49,6 +49,8 @@ export function BrowseView() {
     );
   }
   if (!all) return <p className="muted">Loading catalog…</p>;
+  // With nothing hovered, preview the first row.
+  const preview = hovered ?? rows[0] ?? null;
 
   const toggleSize = (n: number) =>
     setFilters({
@@ -151,7 +153,7 @@ export function BrowseView() {
           <Grid rows={rows} cache={cache} onHover={setHovered} />
         )}
       </section>
-      <Preview entry={hovered ?? rows[0] ?? null} cached={!!(hovered && hovered.plateifu in cache)} />
+      <Preview entry={preview} cached={!!preview && preview.plateifu in cache} />
     </div>
   );
 }

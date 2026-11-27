@@ -31,15 +31,16 @@ export function DatasetView({ id }: { id: string }) {
 
 function Dataset({ entry }: { entry: CatalogEntry }) {
   const id = entry.plateifu;
-  const cached = useApp((s) => s.cache[id]);
+  // A boolean, so cache refreshes (which create new entry objects) don't re-run the effect.
+  const isCached = useApp((s) => id in s.cache);
   const cube = useApp((s) => s.cube);
   const openCube = useApp((s) => s.openCube);
   const loadStoredRotation = useApp((s) => s.loadStoredRotation);
 
   // Load the cube as soon as it's in the cache.
   useEffect(() => {
-    if (cached) void openCube(id).then(() => loadStoredRotation(id));
-  }, [cached, id, openCube, loadStoredRotation]);
+    if (isCached) void openCube(id).then(() => loadStoredRotation(id));
+  }, [isCached, id, openCube, loadStoredRotation]);
 
   const info = cube.id === id && cube.state === 'ready' ? cube.value : null;
   return (

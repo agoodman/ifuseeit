@@ -38,12 +38,14 @@ export function Explorer({ info, entry }: { info: CubeInfo; entry: CatalogEntry 
   // Fetch the channel image from the worker; only the latest request wins.
   useEffect(() => {
     const id = ++request.current;
-    void dataWorker()
-      .slice(channel, window)
+    dataWorker()
+      .slice(info.id, channel, window)
       .then((values) => {
         if (id === request.current) setSlice({ ch: channel, window, values });
-      });
-  }, [channel, window]);
+      })
+      // Rejects only when the worker holds a different cube; that view is going away.
+      .catch(() => undefined);
+  }, [info.id, channel, window]);
 
   const result = rotation.id === info.id && rotation.state === 'ready' ? rotation.value.result : null;
   const fit = result?.fit ?? null;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { channelLabel, formatBytes, formatMeasured, formatScientific, formatSigned, formatValue } from './format';
+import { channelLabel, formatBytes, formatDuration, formatMeasured, formatScientific, formatSigned, formatValue } from './format';
 import { channelOf, defaultChannel } from './lines';
 import { niceTicks, percentile, tickLabel } from './plot';
 import { datasetHref, parseHash } from './router';
@@ -16,6 +16,11 @@ describe('format', () => {
     expect(formatMeasured({ value: 12.345, err: NaN })).toBe('12.3');
     expect(formatSigned(-1.25)).toBe('−1.3');
     expect(formatScientific(7.1e-16)).toBe('7.10 × 10⁻¹⁶');
+    expect(formatScientific(9.999e-16)).toBe('1.00 × 10⁻¹⁵');
+    expect(formatScientific(-9.999e-16)).toBe('-1.00 × 10⁻¹⁵');
+    expect(formatDuration(119.6)).toBe('2 min 0 s');
+    expect(formatDuration(59.2)).toBe('1 min 0 s');
+    expect(formatDuration(75)).toBe('1 min 15 s');
     expect(formatValue(NaN)).toBe('no data');
     expect(formatValue(123.456)).toBe('123.5');
   });

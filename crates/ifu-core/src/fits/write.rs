@@ -5,6 +5,7 @@ use super::{BLOCK, CARD, Value};
 pub enum ImageData<'a> {
     I16(&'a [i16]),
     I32(&'a [i32]),
+    I64(&'a [i64]),
     F32(&'a [f32]),
     F64(&'a [f64]),
 }
@@ -14,6 +15,7 @@ impl ImageData<'_> {
         match self {
             ImageData::I16(_) => 16,
             ImageData::I32(_) => 32,
+            ImageData::I64(_) => 64,
             ImageData::F32(_) => -32,
             ImageData::F64(_) => -64,
         }
@@ -23,6 +25,7 @@ impl ImageData<'_> {
         match self {
             ImageData::I16(d) => d.len(),
             ImageData::I32(d) => d.len(),
+            ImageData::I64(d) => d.len(),
             ImageData::F32(d) => d.len(),
             ImageData::F64(d) => d.len(),
         }
@@ -32,6 +35,7 @@ impl ImageData<'_> {
         match self {
             ImageData::I16(d) => d.iter().for_each(|v| out.extend(v.to_be_bytes())),
             ImageData::I32(d) => d.iter().for_each(|v| out.extend(v.to_be_bytes())),
+            ImageData::I64(d) => d.iter().for_each(|v| out.extend(v.to_be_bytes())),
             ImageData::F32(d) => d.iter().for_each(|v| out.extend(v.to_be_bytes())),
             ImageData::F64(d) => d.iter().for_each(|v| out.extend(v.to_be_bytes())),
         }
