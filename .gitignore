@@ -1,0 +1,10 @@
+/target
+/.cache
+node_modules/
+/web/dist
+/web/src/wasm/pkg
+/web/public/catalog/manga-dr17.json
+/web/test-results
+/web/playwright-report
+/tests/fixtures/generated
+.DS_Store
