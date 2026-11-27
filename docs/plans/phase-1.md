@@ -1,7 +1,7 @@
 # IFU See It — Phase 1 Plan
 
 **Branch:** `phase-1` (off `main`)
-**Status:** All decisions recorded (§11). No code yet.
+**Status:** Implemented on `phase-1`. See §13 for where the implementation departed from this plan.
 
 ## 1. Goal
 
@@ -380,3 +380,28 @@ Each milestone is one or more reviewable commits on `phase-1`, or a PR into it i
 - **Explorer extras:** pinned-spaxel spectrum overlay in the strip, a position–velocity cut along the major axis, and frequency units on the spectral axis.
 - **Other tracers:** [OIII] 5008 and Hβ as alternatives to Hα.
 - **Infrastructure:** resumable downloads, hosted deployment with an edge proxy, sharing results by URL, and exporting maps and results as FITS or CSV.
+
+## 13. Implementation notes
+
+These are the places where the build departed from the plan above, and the reasons.
+
+- **FITS reader:** I wrote our own rather than spiking `fitsrs`. The streaming, keep-or-skip-per-HDU design needed about 300 lines plus a small BINTABLE reader for `drpall`.
+- **Fitting:**
+  - The Levenberg–Marquardt solver is a small one of our own, rather than the `levenberg-marquardt` crate, so there's no `nalgebra` dependency.
+  - The quality mask is one byte per pixel rather than a packed bit vector. That's 25 MB for a 127-fiber cube, which is acceptable.
+- **Toolchain:**
+  - React 19, the current release, instead of 18.
+  - TypeScript is pinned to 6.x, because typescript-eslint doesn't support TypeScript 7 yet.
+  - Node 26, because Homebrew's pnpm depends on it.
+- **No derived cache needed.** Loading a cached 212 MB 127-fiber cube (7443-12703) takes 0.9 s in Chromium, far below the 5 s threshold in §7. Only the original `.fits.gz` is stored.
+- **Catalog:** 10,214 galaxies. Cubes are excluded for critical DRP3QUAL flags (86), non-galaxy targets (37) and missing redshift (936).
+- **Rotation-fit robustness:** real-data validation (`docs/validation/phase-1.md`) led to these additions to §6.1:
+  - Several starting position angles and turnover radii.
+  - A weak Gaussian prior (σ = 3″) tying the rotation center to the photometric center.
+  - The turnover radius is bounded at twice the data's extent.
+  - A step-size convergence test.
+  - Plain-language notes when the rotation curve is still rising, so V_max is an extrapolation, or when a disk fits poorly (χ²_red > 5 and residual RMS > 20 km/s).
+- **Tests:**
+  - The WASM smoke test runs under Node (`wasm-pack test --node crates/ifu-wasm`) rather than in headless browsers. The Playwright suite covers the browser.
+  - An opt-in Playwright test (`REAL_ARCHIVE=1`) exercises the real archive through the proxy.
+- **CI:** no GitHub Actions workflow yet, because the repository has no remote.

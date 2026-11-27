@@ -50,6 +50,7 @@ struct Row {
     pa_dap: Option<f64>,
     pa_dap_all: Option<f64>,
     dap_status: FitStatus,
+    notes: String,
     inc: Option<f64>,
     vmax: Option<f64>,
     seconds: f64,
@@ -192,6 +193,20 @@ fn compare(entry: &Entry) -> Result<Row> {
         pa_dap: pa(&fit_dap),
         pa_dap_all: pa(&fit_dap_all),
         dap_status: fit_dap.status,
+        notes: {
+            let mut n = Vec::new();
+            if fit_ours.fit.as_ref().is_some_and(|f| f.curve_still_rising) {
+                n.push("rising curve");
+            }
+            if fit_ours
+                .notes
+                .iter()
+                .any(|t| t.contains("describes this velocity field poorly"))
+            {
+                n.push("poor disk fit");
+            }
+            n.join(", ")
+        },
         inc: fit_ours.fit.as_ref().map(|f| f.inclination_deg.value),
         vmax: fit_ours.fit.as_ref().map(|f| f.vmax_kms.value),
         seconds,
@@ -282,7 +297,7 @@ fn render_report(rows: &[Row]) -> String {
     );
     let _ = writeln!(
         s,
-        "| Galaxy | IFU | z | Spaxels (ours / DAP / both) | Offset km/s | Median abs Δv km/s | PA ours | PA DAP | abs ΔPA | PA DAP (all) | i | V_max km/s | Fit status | Time s | Result |"
+        "| Galaxy | IFU | z | Spaxels (ours / DAP / both) | Offset km/s | Median abs Δv km/s | PA ours | PA DAP | abs ΔPA | PA DAP (all) | i | V_max km/s | Fit status | Notes | Time s | Result |"
     );
     let _ = writeln!(
         s,
@@ -305,7 +320,7 @@ fn render_report(rows: &[Row]) -> String {
         };
         let _ = writeln!(
             s,
-            "| {} | {} | {:.4} | {} / {} / {} | {:.1} | {:.1} | {} | {} | {} | {} | {} | {} | {} | {:.1} | {} |",
+            "| {} | {} | {:.4} | {} / {} / {} | {:.1} | {:.1} | {} | {} | {} | {} | {} | {} | {} | {} | {:.1} | {} |",
             r.entry.plateifu,
             r.entry.ifu_size,
             r.entry.z,
@@ -322,6 +337,7 @@ fn render_report(rows: &[Row]) -> String {
             fmt(r.inc, 1),
             fmt(r.vmax, 0),
             r.status,
+            if r.notes.is_empty() { "–" } else { &r.notes },
             r.seconds,
             result
         );
